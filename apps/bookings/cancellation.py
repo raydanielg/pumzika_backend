@@ -39,9 +39,8 @@ def _matching_rule(policy: CancellationPolicy, hours_before: float):
 def compute_cancellation(booking: Booking, cancelled_by=None) -> CancellationResult:
     """What would happen if the booking were cancelled right now.
 
-    Host/staff cancellations bypass the guest policy — the guest is always
-    fully refunded when the host cancels (configurable via
-    HOST_CANCEL_REFUND_PERCENT).
+    The booking guest always follows the guest policy, including staff on
+    personal trips. HOST_CANCEL_REFUND_PERCENT applies to management cancellations.
     """
     if booking.status in (Booking.Status.CANCELLED, Booking.Status.REFUNDED,
                           Booking.Status.EXPIRED):
@@ -54,11 +53,15 @@ def compute_cancellation(booking: Booking, cancelled_by=None) -> CancellationRes
         return CancellationResult(True, "Unpaid booking released.", money(total),
                                   Decimal("0"), True)
 
-    host_cancelled = cancelled_by is not None and (
-        cancelled_by.id == booking.property.host_id
-        or getattr(cancelled_by, "is_staff_role", False)
+    management_cancellation = (
+        cancelled_by is not None
+        and cancelled_by.id != booking.guest_id
+        and (
+            cancelled_by.id == booking.property.host_id
+            or getattr(cancelled_by, "is_staff_role", False)
+        )
     )
-    if host_cancelled:
+    if management_cancellation:
         from apps.admin_panel.models import PlatformSetting
 
         percent = Decimal(str(

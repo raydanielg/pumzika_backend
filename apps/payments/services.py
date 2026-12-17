@@ -103,7 +103,7 @@ def initiate_payment(user, *, booking_id, provider_code: str,
         idempotency_key = f"auto-{uuid.uuid4().hex[:24]}"
 
     # booking_id accepts either the UUID pk or the public PZA- reference.
-    booking_qs = Booking.objects.select_for_update().select_related(
+    booking_qs = Booking.objects.select_for_update(of=("self",)).select_related(
         "price", "property", "guest"
     )
     import uuid as _uuid

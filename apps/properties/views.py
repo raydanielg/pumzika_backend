@@ -7,17 +7,15 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, filters, generics, status, viewsets
 from rest_framework.parsers import FormParser, MultiPartParser
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, AllowAny
 from rest_framework.response import Response
 
 from apps.common.schema import schema_empty_queryset
-from apps.accounts.constants import PROPERTY_CREATE
 from apps.common.exceptions import NotFoundError
-from apps.common.permissions import PermissionRequired
 from apps.admin_panel.services import audit
 
 from .models import Amenity, AmenityCategory, Property, PropertyType
-from .permissions import IsPropertyHostOrStaff, PublicReadOrHostWrite
+from .permissions import PublicReadOrHostWrite
 from . import services
 from .serializers import (
     AmenityCategorySerializer,
@@ -74,12 +72,11 @@ class AmenityListView(generics.ListAPIView):
 class PropertyViewSet(viewsets.ModelViewSet):
     """Public list/detail shows only PUBLISHED properties.
 
-    Hosts manage their own listings through the same viewset — the queryset
-    and serializer switch based on role.
+    Host management is scoped to the owner. Platform inventory is served
+    separately by the protected admin property endpoint.
     """
 
     permission_classes = [PublicReadOrHostWrite]
-    required_permissions = (PROPERTY_CREATE,)
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     filterset_fields = ["country", "city", "property_type"]
     ordering_fields = ["created_at", "base_price", "rating"]
@@ -96,15 +93,10 @@ class PropertyViewSet(viewsets.ModelViewSet):
         )
         user = self.request.user
         mine = self.request.query_params.get("mine") == "true"
-        if user.is_authenticated and (mine or self.action in {
-            "update", "partial_update", "destroy", "submit_review", "archive",
-            "publish", "unpublish",
-            "images", "delete_image", "set_cover", "reorder_images",
-            "rules", "delete_rule", "special_pricings", "delete_special_pricing",
-        }):
+        if mine or self.request.method not in SAFE_METHODS:
+            if not user.is_authenticated:
+                return qs.none()
             return qs.filter(host=user).order_by("-created_at")
-        if user.is_authenticated and user.is_staff_role:
-            return qs
         return qs.filter(status=Property.Status.PUBLISHED)
 
     def get_serializer_class(self):
@@ -115,14 +107,14 @@ class PropertyViewSet(viewsets.ModelViewSet):
         user = self.request.user
         obj = getattr(self, "_resolved_obj", None)
         if user.is_authenticated and (
-            user.is_staff_role or (obj and obj.host_id == user.id)
+            (obj and obj.host_id == user.id)
             or (self.action == "list" and self.request.query_params.get("mine") == "true")
         ):
             return PropertyHostSerializer
         return PropertyPublicSerializer
 
     def get_object(self):
-        # Public URLs use the readable slug; hosts/admin may still use the UUID.
+        # Resolve slugs and UUIDs against the same visibility scope.
         lookup = self.kwargs.get(self.lookup_url_kwarg or self.lookup_field)
         if lookup and self.action == "retrieve":
             qs = self.filter_queryset(self.get_queryset())
@@ -181,15 +173,8 @@ class PropertyViewSet(viewsets.ModelViewSet):
         audit(actor=self.request.user, action="property.updated",
               target=prop, request=self.request)
 
-    def update(self, request, *args, **kwargs):
-        prop = self.get_object()
-        IsPropertyHostOrStaff().has_object_permission(request, self, prop) or self.permission_denied(request)
-        return super().update(request, *args, **kwargs)
-
     def destroy(self, request, *args, **kwargs):
         prop = self.get_object()
-        if prop.host_id != request.user.id and not request.user.is_staff_role:
-            self.permission_denied(request)
         services.archive_property(prop)
         audit(actor=request.user, action="property.archived", target=prop, request=request)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -290,16 +275,12 @@ class PropertyViewSet(viewsets.ModelViewSet):
     @decorators.action(detail=True, methods=["get", "post"])
     def units(self, request, pk=None):
         prop = self.get_object()
-        if request.method == "GET":
+        if request.method in SAFE_METHODS:
             units = prop.units.all()
-            is_owner = (
-                request.user.is_authenticated
-                and (request.user.is_staff_role or prop.host_id == request.user.id)
-            )
+            is_owner = request.user.is_authenticated and prop.host_id == request.user.id
             if not is_owner:
                 units = units.filter(is_active=True)
             return Response(PropertyUnitSerializer(units, many=True).data)
-        IsPropertyHostOrStaff().has_object_permission(request, self, prop)             or self.permission_denied(request)
         serializer = PropertyUnitSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         unit = prop.units.create(**serializer.validated_data)
@@ -310,7 +291,6 @@ class PropertyViewSet(viewsets.ModelViewSet):
                        url_path="units/(?P<unit_id>[^/.]+)")
     def unit_detail(self, request, pk=None, unit_id=None):
         prop = self.get_object()
-        IsPropertyHostOrStaff().has_object_permission(request, self, prop)             or self.permission_denied(request)
         unit = prop.units.filter(pk=unit_id).first()
         if unit is None:
             raise NotFoundError("Unit not found.", code="UNIT_NOT_FOUND")

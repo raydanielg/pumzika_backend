@@ -45,9 +45,7 @@ from .services import audit
 
 
 class DashboardView(APIView):
-    console_list_route = "/app/overview"
-    permission_classes = [IsAuthenticated, PermissionRequired]
-    required_permissions = (perms.ANALYTICS_VIEW,)
+    permission_classes = [IsAuthenticated]
     serializer_class = PlatformSettingSerializer  # docs hint only
 
     def get(self, request):
@@ -99,15 +97,14 @@ class TaxRuleViewSet(viewsets.ModelViewSet):
 
 
 class AdminUserViewSet(viewsets.ReadOnlyModelViewSet):
-    console_list_route = "/app/users"
     permission_classes = [IsAuthenticated, PermissionRequired]
-    required_permissions = (perms.USER_VIEW,)
     action_permissions = {
-        "role": (perms.USER_MANAGE,),
-        "deactivate": (perms.USER_MANAGE,),
-        "activate": (perms.USER_MANAGE,),
-        "restrict": (perms.USER_MANAGE,),
-        "unrestrict": (perms.USER_MANAGE,),
+        "retrieve": (perms.USER_VIEW,),
+        "role": (perms.USER_VIEW, perms.USER_MANAGE),
+        "deactivate": (perms.USER_VIEW, perms.USER_MANAGE),
+        "activate": (perms.USER_VIEW, perms.USER_MANAGE),
+        "restrict": (perms.USER_VIEW, perms.USER_MANAGE),
+        "unrestrict": (perms.USER_VIEW, perms.USER_MANAGE),
     }
     serializer_class = AdminUserSerializer
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
@@ -196,9 +193,7 @@ class AdminUserViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class PendingPropertiesView(generics.ListAPIView):
-    console_list_route = "/app/properties"
-    permission_classes = [IsAuthenticated, PermissionRequired]
-    required_permissions = (perms.PROPERTY_VIEW_ALL,)
+    permission_classes = [IsAuthenticated]
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ["status", "country", "property_type"]
 

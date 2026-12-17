@@ -5,7 +5,7 @@ from django.db import models as db_models
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import decorators, generics, status, viewsets
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -21,6 +21,7 @@ from .serializers import (
     BookingCreateSerializer,
     BookingQuoteSerializer,
     BookingSerializer,
+    BookingSummarySerializer,
     CancelBookingSerializer,
     CancellationPolicySerializer,
     HostBookingSerializer,
@@ -44,21 +45,20 @@ class BookingViewSet(viewsets.GenericViewSet,
     filter_backends = [DjangoFilterBackend]
     filterset_fields = ["status", "property"]
 
+    def summary_only(self):
+        return (
+            getattr(self.request, "booking_summary_only", True)
+            or self.request.query_params.get("summary") == "true"
+        )
+
     def get_queryset(self):
         if getattr(self, "swagger_fake_view", False):
             return schema_empty_queryset(self)
-        qs = Booking.objects.select_related(
-            "property", "property__city", "property__host", "guest", "price"
-        ).prefetch_related("guests", "status_history")
         params = self.request.query_params
-        user = self.request.user
-        if params.get("as") == "host" or user.is_staff_role:
-            if user.is_staff_role:
-                pass  # staff see everything
-            else:
-                qs = qs.filter(property__host=user)
-        else:
-            qs = qs.filter(guest=user)
+        qs = services.visible_bookings(self.request.user, params.get("as", "guest"))
+
+        if not self.summary_only():
+            qs = qs.prefetch_related("guests", "status_history", "events")
 
         # Convenience buckets — common client-side filters.
         bucket = params.get("bucket")
@@ -91,21 +91,32 @@ class BookingViewSet(viewsets.GenericViewSet,
                 | db_models.Q(guest__first_name__icontains=q)
                 | db_models.Q(guest__last_name__icontains=q)
                 | db_models.Q(property_title__icontains=q)
+                | db_models.Q(property_title="", property__title__icontains=q)
                 | db_models.Q(reference__icontains=q)
             )
-        return qs.order_by("-created_at")
+        return qs.order_by("-created_at", "-id")
 
     def get_object(self):
-        return services.get_booking_for_user(self.kwargs["pk"], self.request.user)
+        qs = services.visible_bookings(
+            self.request.user, for_write=self.request.method not in SAFE_METHODS
+        )
+        if getattr(self.request, "booking_guest_only", False):
+            qs = qs.filter(guest=self.request.user)
+        if self.action == "retrieve":
+            qs = qs.prefetch_related("guests", "status_history", "events")
+        return generics.get_object_or_404(qs, pk=self.kwargs["pk"])
 
     def get_serializer_class(self):
         if self.action == "create":
             return BookingCreateSerializer
-        user = getattr(self.request, "user", None)
+        if self.action == "list":
+            if self.summary_only():
+                return BookingSummarySerializer
+            if services.is_booking_admin(self.request.user):
+                return HostBookingSerializer
+            return BookingSerializer
         obj = getattr(self, "_obj", None)
-        if getattr(user, "is_staff_role", False) or (
-            obj and obj.property.host_id == getattr(user, "id", None)
-        ):
+        if obj and services.can_view_host_details(self.request.user, obj):
             return HostBookingSerializer
         return BookingSerializer
 
@@ -113,9 +124,6 @@ class BookingViewSet(viewsets.GenericViewSet,
         obj = self.get_object()
         self._obj = obj
         return Response(self.get_serializer(obj).data)
-
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
 
     def create(self, request, *args, **kwargs):
         serializer = BookingCreateSerializer(data=request.data)
@@ -155,7 +163,7 @@ class BookingViewSet(viewsets.GenericViewSet,
     @decorators.action(detail=True, methods=["post"])
     def check_in(self, request, pk=None):
         booking = self.get_object()
-        if booking.property.host_id != request.user.id and not request.user.is_staff_role:
+        if not services.can_view_host_details(request.user, booking):
             raise PermissionDeniedError("Only the host can check in a guest.")
         booking = services.check_in(booking, request.user)
         audit(actor=request.user, action="booking.checked_in",
@@ -165,7 +173,7 @@ class BookingViewSet(viewsets.GenericViewSet,
     @decorators.action(detail=True, methods=["post"])
     def no_show(self, request, pk=None):
         booking = self.get_object()
-        if booking.property.host_id != request.user.id and not request.user.is_staff_role:
+        if not services.can_view_host_details(request.user, booking):
             raise PermissionDeniedError("Only the host can mark a no-show.")
         booking = services.mark_no_show(booking, request.user)
         audit(actor=request.user, action="booking.no_show",
@@ -179,10 +187,7 @@ class BookingViewSet(viewsets.GenericViewSet,
         from .serializers import BookingNoteSerializer
 
         booking = self.get_object()
-        is_privileged = (
-            request.user.is_staff_role
-            or booking.property.host_id == request.user.id
-        )
+        is_privileged = services.can_view_host_details(request.user, booking)
         if request.method == "POST":
             serializer = BookingNoteSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
@@ -203,7 +208,7 @@ class BookingViewSet(viewsets.GenericViewSet,
     @decorators.action(detail=True, methods=["post"])
     def complete(self, request, pk=None):
         booking = self.get_object()
-        if booking.property.host_id != request.user.id and not request.user.is_staff_role:
+        if not services.can_view_host_details(request.user, booking):
             raise PermissionDeniedError("Only the host can complete a booking.")
         booking = services.complete_booking(booking, request.user)
         audit(actor=request.user, action="booking.completed",

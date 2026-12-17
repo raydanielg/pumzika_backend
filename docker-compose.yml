@@ -15,7 +15,11 @@ services:
 
   celery:
     build: .
-    command: celery -A config worker --loglevel=info
+    cpus: "0.25"
+    mem_limit: 256m
+    command: >-
+      celery -A config worker --loglevel=warning --concurrency=1
+      --prefetch-multiplier=1 --without-gossip --without-mingle
     volumes:
       - .:/app
     env_file: .env
@@ -24,7 +28,9 @@ services:
 
   celery-beat:
     build: .
-    command: celery -A config beat --loglevel=info
+    cpus: "0.10"
+    mem_limit: 128m
+    command: celery -A config beat --loglevel=warning --schedule=/tmp/celerybeat-schedule
     volumes:
       - .:/app
     env_file: .env

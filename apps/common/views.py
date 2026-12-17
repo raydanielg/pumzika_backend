@@ -1,6 +1,8 @@
 """Health probes — no sensitive internals exposed."""
 from __future__ import annotations
 
+import logging
+
 from django.core.cache import cache
 from django.db import connection
 from drf_spectacular.utils import extend_schema
@@ -9,10 +11,15 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 
+logger = logging.getLogger("pumzika.health")
+
+
+# DRF throttles use Redis and would fail before the probes can report an outage.
 @extend_schema(exclude=True)
 class HealthView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = []
 
     def get(self, request):
         return Response({"status": "ok"})
@@ -22,6 +29,7 @@ class HealthView(APIView):
 class HealthDBView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = []
 
     def get(self, request):
         try:
@@ -36,6 +44,7 @@ class HealthDBView(APIView):
 class HealthRedisView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = []
 
     def get(self, request):
         try:
@@ -53,6 +62,7 @@ class HealthLiveView(APIView):
 
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = []
 
     def get(self, request):
         return Response({"status": "alive"})
@@ -64,6 +74,7 @@ class HealthReadyView(APIView):
 
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = []
 
     def get(self, request):
         checks = {}
@@ -71,12 +82,14 @@ class HealthReadyView(APIView):
             with connection.cursor() as cursor:
                 cursor.execute("SELECT 1")
             checks["database"] = "ok"
-        except Exception:
+        except Exception as exc:
+            logger.warning("Readiness check failed for database (%s)", type(exc).__name__)
             checks["database"] = "error"
         try:
             cache.set("health_probe", "ok", timeout=5)
             checks["redis"] = "ok" if cache.get("health_probe") == "ok" else "error"
-        except Exception:
+        except Exception as exc:
+            logger.warning("Readiness check failed for redis (%s)", type(exc).__name__)
             checks["redis"] = "error"
         healthy = all(v == "ok" for v in checks.values())
         return Response({"ready": healthy, **checks},

@@ -11,12 +11,13 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.admin_panel import services as settings_service
 from apps.admin_panel.services import audit
 from apps.availability import services as availability
-from apps.common.exceptions import BusinessError, NotFoundError, PermissionDeniedError
+from apps.common.exceptions import BusinessError, NotFoundError
 from apps.common.utils import generate_reference
 from apps.properties.models import Property
 
@@ -68,15 +69,36 @@ def get_booking(booking_id) -> Booking:
     return booking
 
 
-def get_booking_for_user(booking_id, user) -> Booking:
-    booking = get_booking(booking_id)
-    if not (
-        booking.guest_id == user.id
-        or booking.property.host_id == user.id
-        or user.is_staff_role
-    ):
-        raise PermissionDeniedError("You cannot access this booking.")
-    return booking
+def is_booking_admin(user):
+    return user.role in (user.Role.ADMIN, user.Role.SUPER_ADMIN)
+
+
+def can_view_host_details(user, booking):
+    return is_booking_admin(user) or (
+        user.role == user.Role.HOST
+        and (booking.host_id or booking.property.host_id) == user.id
+        and booking.guest_id != user.id
+    )
+
+
+def visible_bookings(user, perspective=None, *, for_write=False):
+    """Narrow by ownership before search, pagination or object lookup."""
+    qs = Booking.objects.select_related("guest", "property__city", "price")
+    if is_booking_admin(user):
+        return qs
+    personal = Q(guest=user)
+    if user.role != user.Role.HOST:
+        return qs.filter(personal)
+    # Only pre-snapshot reservations follow the property's current owner.
+    hosted = Q(host=user) | Q(host__isnull=True, property__host=user)
+    if for_write:
+        # A former host retains history but cannot manage transferred inventory.
+        hosted &= Q(property__host=user)
+    if perspective == "host":
+        return qs.filter(hosted)
+    if perspective == "guest":
+        return qs.filter(personal)
+    return qs.filter(personal | hosted)
 
 
 def _record(booking: Booking, to_status: str, changed_by=None, note: str = "") -> None:
@@ -133,7 +155,8 @@ def create_booking(guest, *, property_id, check_in: date, check_out: date,
             return existing
     assert_guest_can_book(guest)
     prop = (
-        Property.objects.select_for_update()
+        # Lock the inventory owner only. Optional city/profile joins cannot be locked.
+        Property.objects.select_for_update(of=("self",))
         .select_related("host__host_profile", "country", "property_type", "city")
         .filter(pk=property_id)
         .first()

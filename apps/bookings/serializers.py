@@ -79,12 +79,36 @@ class _BookingEventSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class BookingSerializer(serializers.ModelSerializer):
+class BookingSummaryPriceSerializer(BookingPriceSerializer):
+    class Meta(BookingPriceSerializer.Meta):
+        fields = ["nights", "total"]
+
+
+class BookingSummarySerializer(serializers.ModelSerializer):
+    """List-only grants must not expose detail data or internal finances."""
+    price = BookingSummaryPriceSerializer(read_only=True)
+    guest_name = serializers.CharField(source="guest.full_name", read_only=True)
+    guest_email = serializers.EmailField(source="guest.email", read_only=True)
+    property_title = serializers.SerializerMethodField()
+
+    @extend_schema_field(serializers.CharField())
+    def get_property_title(self, obj):
+        return obj.property_title or obj.property.title
+
+    class Meta:
+        model = Booking
+        fields = [
+            "id", "reference", "guest_name", "guest_email", "property", "property_title",
+            "unit_name", "check_in", "check_out", "guests_count", "status", "currency",
+            "price", "created_at",
+        ]
+        read_only_fields = fields
+
+
+class BookingSerializer(BookingSummarySerializer):
     price = BookingPriceSerializer(read_only=True)
     guests = BookingGuestSerializer(many=True, read_only=True)
-    property_title = serializers.CharField(source="property.title", read_only=True)
     property_city = serializers.CharField(source="property.city.name", read_only=True)
-    guest_email = serializers.EmailField(source="guest.email", read_only=True)
     status_history = BookingStatusHistorySerializer(many=True, read_only=True)
     # Exact location is revealed only once the stay is confirmed.
     property_location = serializers.SerializerMethodField()
@@ -94,7 +118,7 @@ class BookingSerializer(serializers.ModelSerializer):
     class Meta:
         model = Booking
         fields = [
-            "id", "reference", "guest", "guest_email", "property", "unit", "unit_name",
+            "id", "reference", "guest", "guest_name", "guest_email", "property", "unit", "unit_name",
             "property_title", "property_city", "property_location",
             "check_in", "check_out",
             "guests_count", "adults", "children", "infants",

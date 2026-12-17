@@ -47,9 +47,9 @@ requirements/            base / development / production pins
   `CommissionRule`, `TaxRule`, `CancellationPolicy`, `PaymentProvider`,
   `PropertyType`, `Amenity`) — nothing country/fee/provider-specific is
   hardcoded.
-- **Permissions are codes** (`properties.approve`, `kyc.review`, ...)
-  granted to roles via `RolePermission`, enforced by
-  `common.permissions.PermissionRequired` on every protected endpoint.
+- **Console permissions are routes** assigned through `RolePermission`.
+  Route middleware checks mapped API operations after token authentication.
+  Existing action checks still protect operations such as property approvals.
 - **Double-booking guarantee**: booking creation locks the property row in a
   transaction, checks availability, and writes one `AvailabilityDate` row per
   night. The DB `unique(property, date)` constraint makes concurrent
@@ -113,9 +113,13 @@ Local demonstration accounts only. Never deploy these credentials.
 
 ### Celery
 
+Worker concurrency and prefetch multiplier both default to one. The prefork
+pool retains the task time limit. The worker and scheduler have separate CPU
+and memory limits in Compose.
+
 ```bash
-celery -A config worker --loglevel=info
-celery -A config beat   --loglevel=info   # expiry sweeps + reminders
+celery -A config worker --loglevel=warning --without-gossip --without-mingle
+celery -A config beat   --loglevel=warning   # expiry sweeps + reminders
 ```
 
 ### Tests
@@ -170,11 +174,11 @@ many). `GET /api/v1/users/me/sessions/` lists active login sessions;
 cd api
 cp -n .env.example .env
 # Set DATABASE_URL in .env to a reachable PostgreSQL server before starting.
-docker compose up --build      # web + celery + celery-beat + redis
+docker compose up --build      # web + celery + celery-beat
 docker compose exec web python manage.py seed_dev
 ```
 
-For PostgreSQL running on the Docker host, use `host.docker.internal` as the hostname. The server must accept connections from the Docker network.
+Set REDIS_URL, CELERY_BROKER_URL and CELERY_RESULT_BACKEND in `.env`. For a separate native Redis instance, set `LOCAL_REDIS_URL` in the same file. Docker ignores this override. For PostgreSQL and Redis running on the Docker host, use `host.docker.internal` as the hostname. The server must accept connections from the Docker network.
 
 Web listens on `:8000`. Gunicorn is the production command baked into the
 Dockerfile (`config/wsgi.py` defaults to `config.settings.production`).
@@ -230,9 +234,35 @@ On the first startup of an empty database the server also initializes role defau
 Later restarts preserve grants, custom codes and revocations. No demo seed is needed.
 
 Use Django admin under Accounts → Route permissions to inspect registered paths.
-Assign a path to a role under Role permissions. The legacy code and the path
-are alternative grants. Remove both to revoke access, including any corresponding
-legacy /console/ path. Super admins have implicit access.
+Under Role permissions, select a role and a registered route. Use the code
+field only for a legacy permission or custom code. Each row holds one grant.
+The schema migration links existing exact matches to the route catalog.
+Startup links matching grants as new paths register. Neither step deletes custom
+codes. Remove all equivalent grants to revoke access, including any corresponding
+legacy `/console/` path. Super admins have implicit access.
+
+The booking list uses `/app/bookings` and individual reservations use
+`/app/bookings/:id`. Either legacy code `bookings.view` or `bookings.view_all`
+grants both pages. To give list-only access, replace the legacy grant with the
+list route. When both booking routes first register, an existing guest role
+with only the original KYC grant receives both routes. Customized guest roles
+can be assigned the routes manually. Subsequent restarts preserve revocations.
+
+The console requests `GET /api/v1/bookings/?summary=true`. The API also forces
+summaries for list-only grants. Use `?as=host` for hosted reservations or
+`?as=guest` for personal stays. Admins and super admins can see all records.
+Staff and guests only see their personal stays. A host can read the history
+of a transferred property when recorded as the booking host. The current owner
+is used only when a booking lacks a host snapshot. Other users receive 404
+for out-of-scope records. A missing route grant returns 403.
+
+Booking detail actions require the detail route. Cancelling for another
+guest also requires `bookings.cancel` and management access to that reservation.
+Personal cancellations follow guest refund rules regardless of account role.
+
+The public property list shows published inventory. Platform staff use
+`admin/properties/` with the `/app/properties` grant to view private inventory.
+Owners can request their own listings with `properties/?mine=true`.
 
 `/app/listings/create` or `properties.create` allows creating a private draft.
 `POST /api/v1/properties/` also accepts multipart data with repeated `photos`

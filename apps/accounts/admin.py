@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 
@@ -40,17 +41,26 @@ class RoutePermissionAdmin(admin.ModelAdmin):
         return False
 
 
+class RolePermissionForm(forms.ModelForm):
+    class Meta:
+        model = RolePermission
+        fields = ("role", "route", "code")
+
+    def clean_code(self):
+        code = self.cleaned_data.get("code")
+        if code and RoutePermission.objects.filter(pk=code).exists():
+            raise forms.ValidationError("Select this path in the route field.")
+        return code or None
+
+
 @admin.register(RolePermission)
 class RolePermissionAdmin(admin.ModelAdmin):
-    list_display = ("role", "code")
+    list_display = ("role", "route", "code")
+    list_select_related = ("route",)
     list_filter = ("role",)
-    search_fields = ("code",)
+    search_fields = ("code", "route__path")
 
-    def formfield_for_dbfield(self, db_field, request, **kwargs):
-        if db_field.name == "code":
-            routes = RoutePermission.objects.values_list("path", flat=True)
-            kwargs["help_text"] = "Enter a custom code or one of these routes: " + ", ".join(routes)
-        return super().formfield_for_dbfield(db_field, request, **kwargs)
+    form = RolePermissionForm
 
 
 @admin.register(HostProfile)

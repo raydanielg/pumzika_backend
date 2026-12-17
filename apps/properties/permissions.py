@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
-from apps.accounts.constants import CREATE_LISTING_ROUTE, PROPERTY_CREATE
+from apps.accounts.constants import PROPERTY_CREATE
 
 
 class IsPropertyHostOrStaff(BasePermission):
@@ -25,5 +25,5 @@ class PublicReadOrHostWrite(BasePermission):
         if not request.user.is_authenticated:
             return False
         if view.action == "create":
-            return request.user.has_console_route(CREATE_LISTING_ROUTE)
+            return True  # Creation is authorized by route middleware.
         return request.user.has_perm_code(PROPERTY_CREATE)

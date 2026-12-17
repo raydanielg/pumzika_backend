@@ -119,17 +119,20 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
             return True
         if not hasattr(self, "_perm_codes"):
             self._perm_codes = set(
-                RolePermission.objects.filter(role=self.role).values_list("code", flat=True)
+                route or code for route, code in
+                RolePermission.objects.filter(role=self.role).values_list("route_id", "code")
             )
         return code in self._perm_codes
 
     def has_console_route(self, path: str) -> bool:
         from .constants import CONSOLE_ROUTES
 
-        legacy = CONSOLE_ROUTES.get(path)
-        return bool(legacy and (
-            self.has_perm_code(path) or self.has_perm_code(legacy)
-            or self.has_perm_code(path.replace("/app/", "/console/", 1))
+        if path not in CONSOLE_ROUTES:
+            return False
+        legacy = CONSOLE_ROUTES[path]
+        aliases = (legacy,) if isinstance(legacy, str) else legacy
+        return any(self.has_perm_code(code) for code in (
+            path, path.replace("/app/", "/console/", 1), *aliases
         ))
 
     def deactivate(self) -> None:
@@ -184,16 +187,41 @@ class RoutePermission(models.Model):
 
 
 class RolePermission(TimeStampedModel):
-    """Maps a role to a permission code — database-driven authorization."""
+    """Grant one registered route or one legacy/custom permission code."""
 
     role = models.CharField(max_length=20, choices=User.Role.choices, db_index=True)
-    code = models.CharField(max_length=64, db_index=True)
+    route = models.ForeignKey(
+        RoutePermission, on_delete=models.PROTECT, null=True, blank=True,
+        related_name="grants",
+    )
+    code = models.CharField(
+        max_length=64, db_index=True, null=True, blank=True,
+        help_text="For custom and legacy permissions only. Leave blank when selecting a route.",
+    )
 
     class Meta:
         unique_together = ("role", "code")
+        constraints = [
+            models.UniqueConstraint(fields=["role", "route"], name="unique_role_route"),
+            models.CheckConstraint(
+                check=(
+                    models.Q(route__isnull=False, code__isnull=True)
+                    | (models.Q(route__isnull=True, code__isnull=False) & ~models.Q(code=""))
+                ),
+                name="one_permission_per_grant",
+                violation_error_message="Choose a route or provide a code, one per grant.",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        # Older integrations may still submit a registered path in the code field.
+        if not self.route_id and self.code and self.code.startswith("/app/"):
+            if RoutePermission.objects.filter(pk=self.code).exists():
+                self.route_id, self.code = self.code, None
+        super().save(*args, **kwargs)
 
     def __str__(self) -> str:
-        return f"{self.role}:{self.code}"
+        return f"{self.role}:{self.route_id or self.code}"
 
 
 class HostProfile(TimeStampedModel):

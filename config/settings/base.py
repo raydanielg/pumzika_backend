@@ -118,6 +118,7 @@ MIDDLEWARE = [
     "apps.common.middleware.RequestIDMiddleware",
     "apps.common.middleware.RequestLoggingMiddleware",
     "apps.common.middleware.AccountStatusMiddleware",
+    "apps.common.routes.RoutePermissionMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"
@@ -246,6 +247,8 @@ CELERY_RESULT_SERIALIZER = "json"
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 60 * 10
+CELERY_WORKER_CONCURRENCY = 1
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 CELERY_TASK_ALWAYS_EAGER = env_bool(
     "CELERY_TASK_ALWAYS_EAGER", "test" in sys.argv
@@ -291,7 +294,7 @@ CELERY_BEAT_SCHEDULE = {
 # --------------------------------------------------------------------------
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
-        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "apps.common.routes.RequestJWTAuthentication",
     ),
     "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
     "DEFAULT_RENDERER_CLASSES": ("apps.common.renderers.EnvelopeJSONRenderer",),
