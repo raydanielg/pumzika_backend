@@ -85,3 +85,17 @@ ROLE_DEFAULTS = {
     ],
     "SUPER_ADMIN": ALL_CODES,
 }
+
+
+# Each console page corresponds to a grant. RolePermission remains the
+# source of membership, including custom grants outside the seeded defaults.
+CREATE_LISTING_ROUTE = "/app/listings/create"
+
+CONSOLE_ROUTES = {
+    "/app/overview": ANALYTICS_VIEW,
+    "/app/listings": PROPERTY_UPDATE,
+    CREATE_LISTING_ROUTE: PROPERTY_CREATE,
+    "/app/wallet": PAYOUT_REQUEST,
+    "/app/properties": PROPERTY_VIEW_ALL,
+    "/app/users": USER_VIEW,
+}

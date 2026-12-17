@@ -8,7 +8,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand
 from django.core.management import call_command
 
-from apps.accounts.models import User, HostProfile
+from apps.accounts.models import User, HostProfile, RolePermission
 from apps.admin_panel.models import PlatformSetting, CommissionRule, TaxRule
 from apps.bookings.models import CancellationPolicy, CancellationRule
 from apps.locations.models import Area, City, Country, District, Region
@@ -101,8 +101,14 @@ CANCELLATION_POLICIES = [
 class Command(BaseCommand):
     help = "Seed development data for Pumzika Africa (Tanzania)."
 
+    def add_arguments(self, parser):
+        parser.add_argument("--preserve-existing", action="store_true",
+                            help="Keep existing grants, provider settings and demo credentials.")
+
     def handle(self, *args, **options):
-        call_command("seed_permissions")
+        preserve = options["preserve_existing"]
+        if not preserve or not RolePermission.objects.exists():
+            call_command("seed_permissions")
 
         tz, _ = Country.objects.get_or_create(
             code="TZ",
@@ -170,7 +176,9 @@ class Command(BaseCommand):
             },
         )
         # Selcom is registered but only active when credentials are present.
-        PaymentProvider.objects.update_or_create(
+        save_provider = (PaymentProvider.objects.get_or_create if preserve
+                         else PaymentProvider.objects.update_or_create)
+        save_provider(
             code="SELCOM",
             defaults={
                 "name": "Selcom",
@@ -209,7 +217,7 @@ class Command(BaseCommand):
         )
 
         # Dev users — never use in production.
-        admin_user, _ = User.objects.get_or_create(
+        admin_user, created = User.objects.get_or_create(
             email="admin@pumzika.dev",
             defaults={
                 "first_name": "Dev", "last_name": "Admin",
@@ -218,19 +226,23 @@ class Command(BaseCommand):
                 "is_email_verified": True,
             },
         )
-        admin_user.set_password("Admin123!x")
-        admin_user.save()
+        if created or not preserve:
+            admin_user.set_password("Admin123!x")
+            admin_user.save()
 
-        host, _ = User.objects.get_or_create(
+        host, created = User.objects.get_or_create(
             email="host@pumzika.dev",
             defaults={
                 "first_name": "Dev", "last_name": "Host",
                 "role": User.Role.HOST, "is_email_verified": True,
             },
         )
-        host.set_password("Host123!x")
-        host.save()
-        HostProfile.objects.update_or_create(
+        if created or not preserve:
+            host.set_password("Host123!x")
+            host.save()
+        save_profile = (HostProfile.objects.get_or_create if preserve
+                        else HostProfile.objects.update_or_create)
+        save_profile(
             user=host,
             defaults={
                 "display_name": "Dev Host",
@@ -238,15 +250,16 @@ class Command(BaseCommand):
             },
         )
 
-        guest, _ = User.objects.get_or_create(
+        guest, created = User.objects.get_or_create(
             email="guest@pumzika.dev",
             defaults={
                 "first_name": "Dev", "last_name": "Guest",
                 "role": User.Role.GUEST, "is_email_verified": True,
             },
         )
-        guest.set_password("Guest123!x")
-        guest.save()
+        if created or not preserve:
+            guest.set_password("Guest123!x")
+            guest.save()
 
         self.stdout.write(self.style.SUCCESS(
             "Seed complete. Dev users: admin@pumzika.dev / host@pumzika.dev / "

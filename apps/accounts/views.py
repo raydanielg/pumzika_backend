@@ -17,6 +17,7 @@ from . import services
 from .models import HostProfile
 from .serializers import (
     AccountDeleteSerializer,
+    CurrentUserSerializer,
     HostProfileSerializer,
     LoginSerializer,
     LogoutSerializer,
@@ -316,7 +317,7 @@ class MeView(generics.RetrieveUpdateAPIView):
     def get_serializer_class(self):
         if self.request.method in ("PATCH", "PUT"):
             return ProfileUpdateSerializer
-        return UserSerializer
+        return CurrentUserSerializer
 
     def perform_update(self, serializer):
         services.update_profile(self.request.user, **serializer.validated_data)

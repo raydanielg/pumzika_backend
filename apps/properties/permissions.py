@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 
+from apps.accounts.constants import CREATE_LISTING_ROUTE, PROPERTY_CREATE
+
 
 class IsPropertyHostOrStaff(BasePermission):
     def has_object_permission(self, request, view, obj) -> bool:
@@ -20,8 +22,8 @@ class PublicReadOrHostWrite(BasePermission):
     def has_permission(self, request, view) -> bool:
         if request.method in SAFE_METHODS:
             return True
-        return bool(
-            request.user
-            and request.user.is_authenticated
-            and request.user.has_perm_code("properties.create")
-        )
+        if not request.user.is_authenticated:
+            return False
+        if view.action == "create":
+            return request.user.has_console_route(CREATE_LISTING_ROUTE)
+        return request.user.has_perm_code(PROPERTY_CREATE)

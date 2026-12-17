@@ -86,3 +86,42 @@ class AuthTests(APITestCase):
         resp = self.client.get("/api/v1/users/me/")
         assert resp.status_code == status.HTTP_200_OK
         assert resp.json()["data"]["email"] == "me@test.dev"
+
+
+class ConsoleRouteTests(APITestCase):
+    def test_routes_follow_database_grants(self):
+        from apps.accounts.models import RolePermission
+
+        user = User.objects.create_user(email="operator@test.dev", role=User.Role.STAFF)
+        self.client.force_authenticate(user)
+        grant = RolePermission.objects.create(role=user.role, code="users.view")
+        self.assertEqual(self.client.get("/api/v1/users/me/").data["routes"], ["/app/users"])
+        grant.delete()
+        user = User.objects.get(pk=user.pk)
+        self.client.force_authenticate(user)
+        self.assertEqual(self.client.get("/api/v1/users/me/").data["routes"], [])
+        self.assertEqual(self.client.get("/api/v1/admin/users/").status_code, 403)
+
+    def test_custom_route_does_not_grant_actions_or_replace_other_codes(self):
+        from apps.accounts.models import RolePermission
+
+        user = User.objects.create_user(email="custom@test.dev", role=User.Role.HOST)
+        for code in ["/app/users", "properties.update", "custom.report"]:
+            RolePermission.objects.create(role=user.role, code=code)
+        self.client.force_authenticate(user)
+        routes = self.client.get("/api/v1/users/me/").data["routes"]
+        self.assertCountEqual(routes, ["/app/listings", "/app/users"])
+        self.assertTrue(user.has_perm_code("custom.report"))
+        self.assertEqual(self.client.get("/api/v1/admin/users/").status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/admin/dashboard/").status_code, 403)
+        response = self.client.post(f"/api/v1/admin/users/{user.pk}/deactivate/")
+        self.assertEqual(response.status_code, 403)
+
+    def test_old_console_grant_maps_to_app_without_rewriting_it(self):
+        from apps.accounts.models import RolePermission
+
+        user = User.objects.create_user(email="old@test.dev", role=User.Role.HOST)
+        grant = RolePermission.objects.create(role=user.role, code="/console/overview")
+        self.client.force_authenticate(user)
+        self.assertEqual(self.client.get("/api/v1/users/me/").data["routes"], ["/app/overview"])
+        self.assertTrue(RolePermission.objects.filter(pk=grant.pk, code=grant.code).exists())

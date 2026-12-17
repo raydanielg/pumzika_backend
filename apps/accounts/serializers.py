@@ -4,6 +4,7 @@ from __future__ import annotations
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
+from .constants import CONSOLE_ROUTES
 from .models import HostProfile, User
 
 
@@ -101,6 +102,16 @@ class UserSerializer(serializers.ModelSerializer):
             "id", "email", "role", "is_email_verified",
             "is_phone_verified", "created_at", "updated_at",
         ]
+
+
+class CurrentUserSerializer(UserSerializer):
+    routes = serializers.SerializerMethodField()
+
+    class Meta(UserSerializer.Meta):
+        fields = [*UserSerializer.Meta.fields, "routes"]
+
+    def get_routes(self, user) -> list[str]:
+        return [path for path in CONSOLE_ROUTES if user.has_console_route(path)]
 
 
 class ProfileUpdateSerializer(serializers.ModelSerializer):

@@ -6,6 +6,8 @@ from decimal import Decimal
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from apps.common.validators import validate_image_file
+
 from .models import (
     Amenity,
     AmenityCategory,
@@ -227,6 +229,21 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
 
     def validate_currency(self, value):
         return value.upper()
+
+
+class NewListingSerializer(PropertyCreateSerializer):
+    photos = serializers.ListField(
+        child=serializers.ImageField(validators=[validate_image_file]),
+        required=False, write_only=True, max_length=25,
+    )
+
+    class Meta(PropertyCreateSerializer.Meta):
+        fields = [*PropertyCreateSerializer.Meta.fields, "photos"]
+
+    def validate(self, attrs):
+        if attrs.get("max_nights") and attrs["max_nights"] < attrs.get("min_nights", 1):
+            raise serializers.ValidationError({"max_nights": "Must be at least the minimum stay."})
+        return attrs
 
 
 class ImageOrderSerializer(serializers.Serializer):

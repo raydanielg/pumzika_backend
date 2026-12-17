@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 
-from .models import HostProfile, RolePermission, User, VerificationCode
+from .models import HostProfile, RolePermission, RoutePermission, User, VerificationCode
 
 
 @admin.register(User)
@@ -26,11 +26,31 @@ class UserAdmin(DjangoUserAdmin):
     )
 
 
+@admin.register(RoutePermission)
+class RoutePermissionAdmin(admin.ModelAdmin):
+    search_fields = ("path",)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
 @admin.register(RolePermission)
 class RolePermissionAdmin(admin.ModelAdmin):
     list_display = ("role", "code")
     list_filter = ("role",)
     search_fields = ("code",)
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == "code":
+            routes = RoutePermission.objects.values_list("path", flat=True)
+            kwargs["help_text"] = "Enter a custom code or one of these routes: " + ", ".join(routes)
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
 
 
 @admin.register(HostProfile)

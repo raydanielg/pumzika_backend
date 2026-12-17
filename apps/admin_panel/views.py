@@ -45,6 +45,7 @@ from .services import audit
 
 
 class DashboardView(APIView):
+    console_list_route = "/app/overview"
     permission_classes = [IsAuthenticated, PermissionRequired]
     required_permissions = (perms.ANALYTICS_VIEW,)
     serializer_class = PlatformSettingSerializer  # docs hint only
@@ -98,6 +99,7 @@ class TaxRuleViewSet(viewsets.ModelViewSet):
 
 
 class AdminUserViewSet(viewsets.ReadOnlyModelViewSet):
+    console_list_route = "/app/users"
     permission_classes = [IsAuthenticated, PermissionRequired]
     required_permissions = (perms.USER_VIEW,)
     action_permissions = {
@@ -194,6 +196,7 @@ class AdminUserViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class PendingPropertiesView(generics.ListAPIView):
+    console_list_route = "/app/properties"
     permission_classes = [IsAuthenticated, PermissionRequired]
     required_permissions = (perms.PROPERTY_VIEW_ALL,)
     filter_backends = [DjangoFilterBackend]

@@ -76,7 +76,7 @@ requirements/            base / development / production pins
 ## Quickstart (local)
 
 ```bash
-cd backend
+cd api
 python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements/development.txt
 
@@ -84,18 +84,32 @@ cp .env.example .env            # edit as needed
 createdb pumzika                # or set DATABASE_URL in .env
 
 python manage.py migrate
-python manage.py seed_dev       # TZ data, amenities, policies, dev users
-python manage.py seed_demo      # the above + 3 published demo listings
+bun seeder.ts                   # development data and presentation fixtures
 python manage.py runserver
 ```
 
-Dev seed users (do **not** deploy these passwords):
+### Presentation data
 
-| Email              | Role        |
-|--------------------|-------------|
-| admin@pumzika.dev  | SUPER_ADMIN |
-| host@pumzika.dev   | HOST        |
-| guest@pumzika.dev  | GUEST       |
+Run `bun seeder.ts` from `api/` after migrating the local database. Bun uses
+`.venv/bin/python` if present, or the `PYTHON` override. Development settings
+and debug mode are required. The alternative `python manage.py seed_demo`
+also requires Bun to read the same fixtures.
+
+A fresh seed creates 12 published stays, two in review, 60 bookings,
+60 mock payments and 48 completed stays with reviews and wallet credits.
+The pictures in `demo/photos` illustrate fictional stays. No payment provider is contacted.
+Repeating the command keeps existing passwords and grants, skips known booking
+references and keeps the original booking dates. On a database with custom grants,
+menus reflect those grants. Use a separate local database for an unmodified demo.
+
+Local demonstration accounts only. Never deploy these credentials.
+
+| Email | Role | Initial password |
+|---|---|---|
+| admin@pumzika.dev | SUPER_ADMIN | `Admin123!x` |
+| operations@pumzika.dev | STAFF | `Staff123!x` |
+| host@pumzika.dev | HOST | `Host123!x` |
+| guest@pumzika.dev | GUEST | `Guest123!x` |
 
 ### Celery
 
@@ -153,11 +167,14 @@ many). `GET /api/v1/users/me/sessions/` lists active login sessions;
 ## Docker
 
 ```bash
-cd backend
-cp .env.example .env
-docker compose up --build      # web + celery + celery-beat + postgres + redis
+cd api
+cp -n .env.example .env
+# Set DATABASE_URL in .env to a reachable PostgreSQL server before starting.
+docker compose up --build      # web + celery + celery-beat + redis
 docker compose exec web python manage.py seed_dev
 ```
+
+For PostgreSQL running on the Docker host, use `host.docker.internal` as the hostname. The server must accept connections from the Docker network.
 
 Web listens on `:8000`. Gunicorn is the production command baked into the
 Dockerfile (`config/wsgi.py` defaults to `config.settings.production`).
@@ -204,3 +221,20 @@ storage, email, SMS, payment credentials) is read from env. Business values
 - Host payout flow: completed booking → `EARNING` wallet credit →
   `Payout` request → admin approval → `COMPLETED`; rejection posts a
   `REVERSAL` credit.
+
+### Console permissions
+
+Run migrations before starting the web server. WSGI and ASGI startup register
+missing paths from `apps/accounts/constants.py` in the route permission catalog.
+On the first startup of an empty database the server also initializes role defaults.
+Later restarts preserve grants, custom codes and revocations. No demo seed is needed.
+
+Use Django admin under Accounts → Route permissions to inspect registered paths.
+Assign a path to a role under Role permissions. The legacy code and the path
+are alternative grants. Remove both to revoke access, including any corresponding
+legacy /console/ path. Super admins have implicit access.
+
+`/app/listings/create` or `properties.create` allows creating a private draft.
+`POST /api/v1/properties/` also accepts multipart data with repeated `photos`
+and `amenity_ids` fields. The first photo becomes the cover. The authenticated
+user owns the property. Creation does not submit it for publication.

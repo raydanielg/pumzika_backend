@@ -44,7 +44,16 @@ def env_int(key: str, default: int) -> int:
     return int(raw)
 
 
+def read_secret(path: str) -> str:
+    value = Path(path).read_text().strip()
+    if not value:
+        raise ValueError(f"Empty secret file: {path}")
+    return value
+
+
 SECRET_KEY = env("SECRET_KEY", "django-insecure-change-me-in-production")
+if env("SECRET_KEY_FILE"):
+    SECRET_KEY = read_secret(env("SECRET_KEY_FILE"))
 DEBUG = env_bool("DEBUG", False)
 ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "localhost,127.0.0.1")
 

@@ -123,6 +123,15 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
             )
         return code in self._perm_codes
 
+    def has_console_route(self, path: str) -> bool:
+        from .constants import CONSOLE_ROUTES
+
+        legacy = CONSOLE_ROUTES.get(path)
+        return bool(legacy and (
+            self.has_perm_code(path) or self.has_perm_code(legacy)
+            or self.has_perm_code(path.replace("/app/", "/console/", 1))
+        ))
+
     def deactivate(self) -> None:
         self.is_active = False
         self.account_status = self.AccountStatus.DEACTIVATED
@@ -160,6 +169,18 @@ class User(AbstractBaseUser, PermissionsMixin, TimeStampedModel):
         self.is_email_verified = False
         self.is_phone_verified = False
         self.save()
+
+
+class RoutePermission(models.Model):
+    """Console permission catalog. Grants live separately in RolePermission."""
+
+    path = models.CharField(max_length=64, primary_key=True)
+
+    class Meta:
+        ordering = ["path"]
+
+    def __str__(self):
+        return self.path
 
 
 class RolePermission(TimeStampedModel):

@@ -1,6 +1,7 @@
 """Property API — public browse + host management."""
 from __future__ import annotations
 
+from django.db import transaction
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -22,6 +23,7 @@ from .serializers import (
     AmenityCategorySerializer,
     AmenitySerializer,
     ImageOrderSerializer,
+    NewListingSerializer,
     PropertyCreateSerializer,
     PropertyHostSerializer,
     PropertyImageSerializer,
@@ -100,18 +102,21 @@ class PropertyViewSet(viewsets.ModelViewSet):
             "images", "delete_image", "set_cover", "reorder_images",
             "rules", "delete_rule", "special_pricings", "delete_special_pricing",
         }):
-            return qs.filter(host=user)
+            return qs.filter(host=user).order_by("-created_at")
         if user.is_authenticated and user.is_staff_role:
             return qs
         return qs.filter(status=Property.Status.PUBLISHED)
 
     def get_serializer_class(self):
-        if self.action in ("create", "update", "partial_update"):
+        if self.action == "create":
+            return NewListingSerializer
+        if self.action in ("update", "partial_update"):
             return PropertyCreateSerializer
         user = self.request.user
         obj = getattr(self, "_resolved_obj", None)
         if user.is_authenticated and (
             user.is_staff_role or (obj and obj.host_id == user.id)
+            or (self.action == "list" and self.request.query_params.get("mine") == "true")
         ):
             return PropertyHostSerializer
         return PropertyPublicSerializer
@@ -146,10 +151,14 @@ class PropertyViewSet(viewsets.ModelViewSet):
             return [AllowAny()]
         return super().get_permissions()
 
+    @transaction.atomic
     def perform_create(self, serializer):
         data = dict(serializer.validated_data)
         amenity_ids = data.pop("amenity_ids", None)
+        photos = data.pop("photos", [])
         prop = services.create_property(self.request.user, data, amenity_ids)
+        for photo in photos:
+            services.add_image(prop, photo)
         audit(actor=self.request.user, action="property.created",
               target=prop, request=self.request)
         self._created = prop
