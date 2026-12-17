@@ -224,6 +224,11 @@ else:
 # --------------------------------------------------------------------------
 # Caches / Celery
 # --------------------------------------------------------------------------
+# Celery also reads its URLs directly from the process environment.
+if not env_bool("PUMZIKA_DOCKER", False) and env("LOCAL_REDIS_URL"):
+    for key in ("REDIS_URL", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND"):
+        os.environ[key] = os.environ["LOCAL_REDIS_URL"]
+
 REDIS_URL = env("REDIS_URL", "redis://localhost:6379/0")
 
 CACHES = {
