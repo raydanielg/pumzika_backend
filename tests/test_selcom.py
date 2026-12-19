@@ -87,7 +87,7 @@ class SelcomProviderTests(BaseTestCase):
             check_in=self.check_in, check_out=self.check_out, guests_count=1,
         )
         return booking, Payment.objects.create(
-            booking=booking, user=self.guest, provider_id=1,
+            booking=booking, user=self.guest, provider=self.provider,
             amount=booking.price.total, currency="TZS",
             idempotency_key="sel-1",
             reference="PZP-TEST1", expires_at=booking.expires_at,

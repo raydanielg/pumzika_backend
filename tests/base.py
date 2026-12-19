@@ -7,8 +7,8 @@ from decimal import Decimal
 from django.test import TestCase
 from rest_framework.test import APIClient
 
-from apps.accounts.constants import ROLE_DEFAULTS
-from apps.accounts.models import HostProfile, RolePermission, User
+from apps.accounts.startup import sync_route_permissions
+from apps.accounts.models import HostProfile, User
 from apps.admin_panel.models import CommissionRule, PlatformSetting, TaxRule
 from apps.bookings.models import CancellationPolicy, CancellationRule
 from apps.locations.models import Area, City, Country, District, Region
@@ -21,9 +21,7 @@ class BaseTestCase(TestCase):
 
     @classmethod
     def setUpTestData(cls):
-        for role, codes in ROLE_DEFAULTS.items():
-            for code in codes:
-                RolePermission.objects.get_or_create(role=role, code=code)
+        sync_route_permissions()
 
         cls.country = Country.objects.create(
             code="TZ", name="Tanzania", currency_code="TZS"
